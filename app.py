@@ -162,8 +162,8 @@ def fetch_apollo_data(domain, company_name):
                 status_notes.append("기업DB 확보")
         else:
             status_notes.append(f"기업조회 제한({org_resp.status_code})")
-    except Exception as e:
-        status_notes.append(f"기업조회 오류")
+    except Exception:
+        status_notes.append("기업조회 오류")
 
     # 2) 주요 의사결정권자/담당자 검색
     try:
@@ -257,7 +257,6 @@ def fetch_customs_export_data(country_code):
         return "국가명이 입력되지 않았거나 국가코드 매핑 대상 외 국가", "⚪ 관세청(국가 미지정)"
 
     now = datetime.now()
-    # 최근 약 1년 구간 설정 (YYYYMM)
     end_ym = f"{now.year}{now.month:02d}"
     start_year = now.year - 1
     start_ym = f"{start_year}{now.month:02d}"
@@ -269,7 +268,7 @@ def fetch_customs_export_data(country_code):
                 "serviceKey": CUSTOMS_API_KEY,
                 "strtYymm": start_ym,
                 "endYymm": end_ym,
-                "hsSgn": "852589",  # 텔레비전 카메라·디지털 카메라·비디오 카메라 레코더
+                "hsSgn": "852589",
                 "cntyCd": country_code
             },
             timeout=10
@@ -288,7 +287,6 @@ def fetch_customs_export_data(country_code):
             return f"최근 1년({start_ym}~{end_ym}) 한국 -> {country_code} HS 852589 수출입 통계 데이터 없음", f"✅ 관세청({country_code} 데이터0건)"
 
         summary_lines = [f"- 조회 기준: 한국 <-> {country_code} / HS Code 852589 (CCTV·영상카메라류) / 기간: {start_ym}~{end_ym}"]
-        total_exp_dlr = 0
         for item in items:
             ym = item.findtext("year") or ""
             if ym == "총계":
@@ -297,7 +295,6 @@ def fetch_customs_export_data(country_code):
                 summary_lines.append(f"- 기간 총계: 한국 수출액 ${exp_dlr:,} / 한국 수입액 ${imp_dlr:,}")
             else:
                 exp_dlr = int(item.findtext("expDlr") or 0)
-                total_exp_dlr += exp_dlr
                 summary_lines.append(f"  * {ym}: 수출 ${exp_dlr:,}")
 
         return "\n".join(summary_lines[:15]), f"✅ 관세청({country_code} 통계 확보)"
@@ -343,6 +340,12 @@ if submitted:
 당신은 산업용 CCTV 및 영상보안 전문 제조사 **WEBGATE(웹게이트)**의 20년 경력 해외영업 전략 분석가입니다.
 아래 제공된 [1. 홈페이지 수집 텍스트], [2. Apollo.io 기업/인물 DB], [3. Hunter.io 실무자 이메일 DB], [4. 관세청 수출입 통계]와 **실시간 구글 웹 검색(Google Search)**을 모두 교차 검증하여, 이 회사가 실제로 CCTV·보안 품목으로 탄탄하게 수익을 내고 있는 알짜 바이어인지 정밀 진단하고 WEBGATE의 최적 공략 전략을 작성하세요.
 
+[필수 웹 검색 수행 지침]
+Google Search를 실행할 때 단순 회사 소개 검색에 그치지 말고, 반드시 아래 3가지 관점의 검색 쿼리를 조합해 실제 거래 흔적을 추적하세요:
+1. 무역·선하증권(B/L) 공개 요약 페이지 추적: `"{company_name}" importgenius OR panjiva OR volza OR trademo` 형태로 검색하여 공개된 수입 선적 건수, 주요 공급사(Shipper), 취급 HS Code 이력이 있는지 확인할 것.
+2. 현지 조달·인증·프로젝트 수주 이력: 해당 국가의 공공 조달 낙찰 기록, 보안·통신 인증 등록 내역, 링크드인(LinkedIn) 게시물 및 카탈로그 PDF에서 실제 유통·시공 중인 브랜드명을 추출할 것.
+3. 영업담당자 추가 메모 키워드 연계: 아래 메모에 적힌 품목/브랜드/담당자 키워드를 검색어에 결합할 것.
+
 [분석 대상 기본 정보]
 - 회사명: {company_name}
 - 홈페이지: {website_url} (도메인: {domain})
@@ -363,7 +366,7 @@ if submitted:
 
 ---
 아래 목차에 맞춰 한국어로 명확하고 구조화된 실무 보고서를 작성하세요.
-(※ 주의: 확인된 DB 수치와 웹 검색 추정치는 반드시 구분해 표기하고, 없는 이메일이나 직책을 절대 지어내지 마세요.)
+(※ 주의: 확인된 DB 수치·공개 B/L 요약과 일반 웹 검색 추정치는 반드시 출처를 구분해 표기하고, 확인되지 않은 공급사나 이메일은 절대 지어내지 마세요.)
 
 ### 1. 기업 실체 및 체급 진단 ("실속 있는 알짜 기업인가?")
 - **정식 법인명 / 설립연도 / 본사 위치 / 주요 거점**
@@ -375,7 +378,8 @@ if submitted:
 - **CCTV·보안 품목의 사업 비중:** (전체 사업 중 영상보안이 메인인지, 부수적인 구색 품목인지 분석)
 - **주요 타겟 시장(Verticals) 및 최근 영업 활성도:** (관공서, 리테일, 공장/플랜트, 에너지/태양광 등 주력 납품처 및 최근 소식·프로젝트 실적 유무)
 
-### 3. 취급 브랜드 및 경쟁 구도 분석
+### 3. 취급 브랜드, 수입 선적 흔적 및 경쟁 구도 분석
+- **공개 무역 DB(ImportGenius/Panjiva/Volza 등) 및 조달·인증상 확인된 공급사/수입 이력:** (검색으로 확인된 선적 건수, 주요 공급 제조사, 취급 품목 요약 — 공개 데이터 미노출 시 '공개 B/L 이력 미확인'으로 명시)
 - **현재 확인되는 주력 취급 브랜드:** (Hikvision, Dahua, Axis, Hanwha, Bosch, Milestone, Genetec 등)
 - **포트폴리오 공백(Gap) 및 진입 기회:** (중국산 규제/NDAA 이슈, 고부가 특수 카메라 부재, 가성비 IP 라인업 보완 필요성 등)
 
