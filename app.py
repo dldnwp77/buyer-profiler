@@ -280,10 +280,16 @@ def fetch_customs_export_data(country_code):
 
         root = ET.fromstring(resp.text)
         result_code = root.findtext(".//resultCode")
+        
         if result_code and result_code != "00":
-            err_msg = root.findtext(".//resultMsg") or "인증키 동기화 대기 중 또는 조회 제한"
-            return f"관세청 API 메시지: {err_msg} (신규 발급 직후라면 1~2시간 후 자동 활성화됩니다.)", "⏳ 관세청 키 동기화대기"
-
+           err_msg = (
+               root.findtext(".//resultMsg")
+               or "인증키 동기화 대기 중 또는 조회 제한"
+           )
+           return (
+           f"관세청 API 메시지: [{result_code}] {err_msg}",
+           f"⚠️ 관세청 오류({result_code}: {err_msg})",
+       )
         items = root.findall(".//item")
         if not items:
             return f"최근 1년({start_ym}~{end_ym}) 한국 -> {country_code} HS 852589 수출입 통계 데이터 없음", f"✅ 관세청({country_code} 데이터0건)"
