@@ -17,7 +17,7 @@ st.set_page_config(
 )
 
 st.title("🔍 WEBGATE 해외 거래선 & 시장 심층 분석기")
-st.markdown("거래선의 **회사명**과 **홈페이지 URL**을 입력하면, 웹사이트 본문 · **Apollo.io** · **Hunter.io** · **관세청 수출통계** · **Tavily 실시간 검색** · **Google Search**를 결합해 **기업 체급, 주력사업, 실무 담당자 연락처, WEBGATE 최적 제안 전략**을 분석합니다.")
+st.markdown("거래선의 **회사명**과 **홈페이지 URL**을 입력하면, 웹사이트 본문 · **Apollo.io** · **Hunter.io** · **관세청 수출통계** · **일본 e-Stat 무역통계** · **Tavily 실시간 검색** · **Google Search**를 결합해 **기업 체급, 주력사업, 실무 담당자 연락처, WEBGATE 최적 제안 전략**을 분석합니다.")
 
 # 2. API 키 확인 및 Gemini 클라이언트 초기화
 if "GEMINI_API_KEY" not in st.secrets:
@@ -29,6 +29,7 @@ APOLLO_API_KEY = st.secrets.get("APOLLO_API_KEY", "")
 HUNTER_API_KEY = st.secrets.get("HUNTER_API_KEY", "")
 CUSTOMS_API_KEY = st.secrets.get("CUSTOMS_API_KEY", "")
 TAVILY_API_KEY = st.secrets.get("TAVILY_API_KEY", "")
+ESTAT_API_KEY = st.secrets.get("ESTAT_API_KEY", "")
 
 # 도메인 추출 유틸리티
 def extract_domain(url):
@@ -284,16 +285,13 @@ def fetch_customs_export_data(country_code):
 
         root = ET.fromstring(resp.text)
         result_code = root.findtext(".//resultCode")
-        
         if result_code and result_code != "00":
-           err_msg = (
-               root.findtext(".//resultMsg")
-               or "인증키 동기화 대기 중 또는 조회 제한"
-           )
-           return (
-           f"관세청 API 메시지: [{result_code}] {err_msg}",
-           f"⚠️ 관세청 오류({result_code}: {err_msg})",
-       )
+            err_msg = root.findtext(".//resultMsg") or "인증키 동기화 대기 중 또는 조회 제한"
+            return (
+                f"관세청 API 메시지: [{result_code}] {err_msg}",
+                f"⚠️ 관세청 오류({result_code}: {err_msg})"
+            )
+
         items = root.findall(".//item")
         if not items:
             return f"최근 1년({start_ym}~{end_ym}) 한국 -> {country_code} HS 852589 수출입 통계 데이터 없음", f"✅ 관세청({country_code} 데이터0건)"
@@ -313,7 +311,59 @@ def fetch_customs_export_data(country_code):
     except Exception as e:
         return f"관세청 통계 파싱/연결 보류: {e}", "⚠️ 관세청 연결보류"
 
-# 3-5. Tavily 실시간 신제품·동향 및 무역(B/L) 공개 흔적 검색 함수
+# 3-5. 일본 정부 공식 e-Stat API 연동 (일본 거래선 분석 시 자동 호출)
+def fetch_japan_estat_trade(country_code):
+    if country_code != "JP":
+        return "일본 외 국가 분석 - e-Stat 미호출", "⚪ e-Stat(일본 전용)"
+    if not ESTAT_API_KEY:
+        return "ESTAT_API_KEY 미설정", "⚪ e-Stat 미사용"
+
+    try:
+        # e-Stat 통계표 목록 API로 일본 재무성 무역통계(Trade Statistics of Japan) 최신 테이블 확인
+        resp = requests.get(
+            "https://api.e-stat.go.jp/rest/3.0/app/json/getStatsList",
+            params={
+                "appId": ESTAT_API_KEY,
+                "lang": "E",
+                "searchWord": "Trade Statistics of Japan",
+                "statsCode": "00350300",  # 일본 재무성(MOF) 무역통계 기관코드
+                "limit": 5
+            },
+            timeout=10
+        )
+        if resp.status_code != 200:
+            return f"e-Stat 서버 응답 오류 ({resp.status_code})", "⚠️ e-Stat 응답오류"
+
+        data = resp.json()
+        status = data.get("GET_STATS_LIST", {}).get("RESULT", {}).get("STATUS")
+        if status not in (0, 1):
+            err_msg = data.get("GET_STATS_LIST", {}).get("RESULT", {}).get("ERROR_MSG", "키 확인 필요")
+            return f"e-Stat API 메시지: {err_msg}", f"⚠️ e-Stat 오류({status})"
+
+        table_list = (
+            data.get("GET_STATS_LIST", {})
+            .get("DATALIST_INF", {})
+            .get("TABLE_INF", [])
+        )
+        if isinstance(table_list, dict):
+            table_list = [table_list]
+
+        if not table_list:
+            return "e-Stat 일본 무역통계 테이블 조회 결과 없음 (Google Search로 한국산 vs 중국산 동향 보완)", "✅ e-Stat(키 정상/테이블0건)"
+
+        lines = ["- 일본 재무성 관세국(e-Stat) 최신 무역통계 카탈로그 확인됨:"]
+        for t in table_list[:3]:
+            title = t.get("TITLE", {})
+            title_str = title.get("$", str(title)) if isinstance(title, dict) else str(title)
+            updated = t.get("UPDATED_DATE", "")
+            stat_id = t.get("@id", "")
+            lines.append(f"  * [{stat_id}] {title_str} (업데이트: {updated})")
+
+        return "\n".join(lines), "✅ e-Stat(일본 무역통계 연동)"
+    except Exception as e:
+        return f"e-Stat 연동 중 예외 발생: {e}", "⚠️ e-Stat 연결실패"
+
+# 3-6. Tavily 실시간 신제품·동향 및 무역(B/L) 공개 흔적 검색 함수
 def fetch_tavily_data(company_name, country):
     if not TAVILY_API_KEY:
         return "Tavily API 키 미설정", [], "⚪ Tavily 미사용"
@@ -361,7 +411,7 @@ with st.form("company_form"):
     with col2:
         website_url = st.text_input("홈페이지 URL (필수)", placeholder="예: https://www.example.com")
     with col3:
-        country = st.text_input("국가 / 권역 (선택)", placeholder="예: 스위스 / 유럽")
+        country = st.text_input("국가 / 권역 (선택)", placeholder="예: 일본 또는 스위스 / 유럽")
 
     extra_context = st.text_area(
         "추가 참고 메모 (선택 - 인콰이어리 내용, 명함 정보, 관심 품목 등)",
@@ -379,25 +429,27 @@ if submitted:
     domain = extract_domain(website_url)
     country_code = resolve_country_code(country)
 
-    with st.spinner(f"'{company_name}' 홈페이지, Apollo, Hunter, 관세청 DB, Tavily 및 글로벌 웹 검색 교차 분석 중... (약 25~40초 소요)"):
+    with st.spinner(f"'{company_name}' 홈페이지, Apollo, Hunter, 관세청 DB, 일본 e-Stat, Tavily 및 글로벌 웹 검색 교차 분석 중... (약 25~40초 소요)"):
         site_text, scrape_status = scrape_company_website(website_url)
         apollo_text, apollo_status = fetch_apollo_data(domain, company_name)
         hunter_text, hunter_status = fetch_hunter_data(domain)
         customs_text, customs_status = fetch_customs_export_data(country_code)
+        estat_text, estat_status = fetch_japan_estat_trade(country_code)
         tavily_text, tavily_items, tavily_status = fetch_tavily_data(company_name, country)
 
         # 수집 현황 배지 출력
-        st.info(f"**데이터 수집 결과:** {scrape_status}  |  {apollo_status}  |  {hunter_status}  |  {customs_status}  |  {tavily_status}")
+        st.info(f"**데이터 수집 결과:** {scrape_status}  |  {apollo_status}  |  {hunter_status}  |  {customs_status}  |  {estat_status}  |  {tavily_status}")
 
         prompt = f"""
 당신은 산업용 CCTV 및 영상보안 전문 제조사 **WEBGATE(웹게이트)**의 20년 경력 해외영업 전략 분석가입니다.
-아래 제공된 [1. 홈페이지 수집 텍스트], [2. Apollo.io 기업/인물 DB], [3. Hunter.io 실무자 이메일 DB], [4. 관세청 수출입 통계], [5. Tavily 실시간 뉴스·무역 DB 검색]와 **실시간 구글 웹 검색(Google Search)**을 모두 교차 검증하여, 이 회사가 실제로 CCTV·보안 품목으로 탄탄하게 수익을 내고 있는 알짜 바이어인지 정밀 진단하고 WEBGATE의 최적 공략 전략을 작성하세요.
+아래 제공된 [1. 홈페이지 수집 텍스트], [2. Apollo.io 기업/인물 DB], [3. Hunter.io 실무자 이메일 DB], [4. 관세청 수출입 통계], [5. 일본 e-Stat 무역통계], [6. Tavily 실시간 뉴스·무역 DB 검색]와 **실시간 구글 웹 검색(Google Search)**을 모두 교차 검증하여, 이 회사가 실제로 CCTV·보안 품목으로 탄탄하게 수익을 내고 있는 알짜 바이어인지 정밀 진단하고 WEBGATE의 최적 공략 전략을 작성하세요.
 
 [필수 웹 검색 수행 지침]
-Google Search를 실행할 때 단순 회사 소개 검색에 그치지 말고, 반드시 아래 3가지 관점의 검색 쿼리를 조합해 실제 거래 흔적을 추적하세요:
+Google Search를 실행할 때 단순 회사 소개 검색에 그치지 말고, 반드시 아래 관점의 검색 쿼리를 조합해 실제 거래 흔적을 추적하세요:
 1. 무역·선하증권(B/L) 공개 요약 페이지 추적: `"{company_name}" importgenius OR panjiva OR volza OR trademo` 형태로 검색하여 공개된 수입 선적 건수, 주요 공급사(Shipper), 취급 HS Code 이력이 있는지 확인할 것.
 2. 현지 조달·인증·프로젝트 수주 이력: 해당 국가의 공공 조달 낙찰 기록, 보안·통신 인증 등록 내역, 링크드인(LinkedIn) 게시물 및 카탈로그 PDF에서 실제 유통·시공 중인 브랜드명을 추출할 것.
-3. 영업담당자 추가 메모 키워드 연계: 아래 메모에 적힌 품목/브랜드/담당자 키워드를 검색어에 결합할 것.
+3. 일본 기업 분석 시(`JP`): 일본 내 CCTV/영상보안 수입 시장(HS 852589)에서의 **한국산 vs 중국산 비중·규제 동향 및 대체 수요**를 반드시 검색해 WEBGATE 진입 기회로 연결할 것.
+4. 영업담당자 추가 메모 키워드 연계: 아래 메모에 적힌 품목/브랜드/담당자 키워드를 검색어에 결합할 것.
 
 [분석 대상 기본 정보]
 - 회사명: {company_name}
@@ -417,7 +469,10 @@ Google Search를 실행할 때 단순 회사 소개 검색에 그치지 말고, 
 [4. 관세청 한국 -> 해당국 영상보안장비(HS 852589) 수출 통계]
 {customs_text}
 
-[5. Tavily 실시간 뉴스·전시회 및 공개 무역(B/L) 검색 결과]
+[5. 일본 재무성 관세국(e-Stat) 무역통계 연동 현황]
+{estat_text}
+
+[6. Tavily 실시간 뉴스·전시회 및 공개 무역(B/L) 검색 결과]
 {tavily_text}
 
 ---
@@ -446,8 +501,8 @@ Google Search를 실행할 때 단순 회사 소개 검색에 그치지 말고, 
 ### 5. 핵심 의사결정권자 & 실무 담당자 컨택 리스트
 - Apollo.io와 Hunter.io에서 확인된 구매(Purchasing)·영업(Sales)·기술(Engineering)·경영진 명단, 직책, 이메일 주소 및 사내 이메일 패턴 정리 (발굴된 인물이 적을 경우 웹 검색으로 확인된 핵심 임원진 보완 표기)
 
-### 6. 현지 시장 배경 (한국산 영상보안장비 수출 추이)
-- 관세청 수출입통계 데이터 및 현지 시장 동향을 바탕으로 한 해당 국가의 한국산 보안장비 수요 흐름 요약 (통계 미조회 시 국가 미지정 또는 서버 동기화 대기 안내)
+### 6. 현지 시장 배경 (한국산 영상보안장비 수출 추이 및 경쟁국 비교)
+- 관세청 수출입통계 데이터, 일본 e-Stat 무역통계 및 현지 시장 동향을 바탕으로 한 해당 국가의 한국산 보안장비 수요 흐름 요약 (일본 분석 시 한국산 vs 중국산 동향·대체 수요 포함)
 """
 
         try:
