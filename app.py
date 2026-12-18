@@ -1,5 +1,5 @@
 from datetime import datetime
-import google.generativeai as genai
+from google import genai
 import streamlit as st
 from tavily import TavilyClient
 
@@ -110,11 +110,15 @@ def collect_company_intel(
     except Exception as e:
       extracted_text = f"(홈페이지 본문 추출 실패: {e})"
 
-  return news_res.get("results", []), profile_res.get("results", []), extracted_text
+  return (
+      news_res.get("results", []),
+      profile_res.get("results", []),
+      extracted_text,
+  )
 
 
 # ==========================================================
-# Gemini 보고서 생성 함수
+# Gemini 보고서 생성 함수 (최신 google-genai SDK)
 # ==========================================================
 def generate_report(
     company: str,
@@ -124,8 +128,7 @@ def generate_report(
     profile_items: list,
     site_text: str,
 ) -> str:
-  genai.configure(api_key=gemini_api_key)
-  model = genai.GenerativeModel("gemini-2.5-flash")
+  client = genai.Client(api_key=gemini_api_key)
 
   news_block = (
       "\n".join([
@@ -175,7 +178,11 @@ def generate_report(
    - 차별화 포인트(한국산, EX-SDI/5MP AHD/불꽃감지, EU CRA/NIS2/사이버보안 대응 등) 중 접목할 만한 요소
 5. **추가 확인 필요 사항**: 첫 컨택 이메일이나 미팅 전 추가로 물어볼 핵심 질문 3가지
 """
-  response = model.generate_content(prompt)
+
+  response = client.models.generate_content(
+      model="gemini-2.5-flash",
+      contents=prompt,
+  )
   return response.text
 
 
