@@ -260,8 +260,12 @@ def fetch_customs_export_data(country_code):
 
     now = datetime.now()
     end_ym = f"{now.year}{now.month:02d}"
+    start_month = now.month + 1
     start_year = now.year - 1
-    start_ym = f"{start_year}{now.month:02d}"
+    if start_month > 12:
+        start_month = 1
+        start_year = now.year
+    start_ym = f"{start_year}{start_month:02d}"
 
     try:
         resp = requests.get(
